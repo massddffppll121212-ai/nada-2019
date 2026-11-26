@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">لَبِق</string>
+    <string name="notification_listener_label">خدمة لَبِق لقراءة إشعارات الدردشة</string>
+    <string name="floating_bubble_service_desc">تُبقي الزر العائم لـ «لَبِق» متاحاً فوق تطبيقات المحادثة لتوليد الردود السريعة.</string>
+    <string name="channel_service_name">حالة خدمات لَبِق</string>
+    <string name="channel_service_desc">إشعارات تشغيل الزر العائم والرد التلقائي</string>
+    <string name="channel_nudge_name">نبض الود</string>
+    <string name="channel_nudge_desc">تذكيرات ورسائل نبض الود للأهل والأصدقاء والأحباب</string>
+    <string name="foreground_bubble_title">لَبِق نشط في الخلفية</string>
+    <string name="foreground_bubble_text">البالونة الذكية جاهزة لاقتراح الردود اللبقة</string>
+</resources>

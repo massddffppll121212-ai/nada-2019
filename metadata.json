@@ -1,0 +1,6 @@
+{
+  "name": "لَبِق",
+  "description": "مساعد ذكي باللغة العربية للرد الآلي اللبق، الاقتراحات السياقية، ونبض الود للتواصل مع الأهل والأصدقاء والأحباب.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
