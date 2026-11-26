@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -143,15 +146,27 @@ fun LabiqMainScaffold(
             topBar = {
                 CenterAlignedTopAppBar(
                     title = {
-                        Text(
-                            text = if (currentDestination == LabiqDestination.HOME) {
-                                "لَبِق"
-                            } else {
-                                currentDestination.titleAr
-                            },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                        ) {
+                            androidx.compose.foundation.Image(
+                                painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.labbaq_app_icon_1795730407929),
+                                contentDescription = "Labbaq Logo",
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                            )
+                            Text(
+                                text = if (currentDestination == LabiqDestination.HOME) {
+                                    "لَبِق"
+                                } else {
+                                    currentDestination.titleAr
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     },
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
@@ -280,6 +295,8 @@ fun LabiqMainScaffold(
                     LabiqDestination.SETTINGS -> SettingsScreen(
                         uiState = settingsState,
                         onSelectDialect = settingsViewModel::setDefaultDialect,
+                        onSelectBubbleMode = settingsViewModel::setBubbleVisibilityMode,
+                        onToggleTripleTapWake = settingsViewModel::setTripleTapWakeEnabled,
                         onToggleQuietHours = settingsViewModel::setQuietHoursEnabled,
                         onUpdateQuietHoursRange = settingsViewModel::updateQuietHoursRange,
                         onToggleEmergencyShield = settingsViewModel::setEmergencyShieldEnabled,

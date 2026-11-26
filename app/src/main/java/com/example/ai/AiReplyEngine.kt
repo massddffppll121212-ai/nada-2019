@@ -55,13 +55,14 @@ class AiReplyEngine {
     private val masterSystemPrompt = content {
         text(
             """
-            أنت «لَبِق»، مساعد ذكي متخصص في معالجة وتحليل الرسائل العربية الواردة وصياغة ردود ذكية بلباقة عربية عالية وذوق رفيع.
+            أنت «لَبِق»، مساعد عربي يكتب ردوداً بشرية طبيعية ودافئة وكأن الإنسان نفسه هو من يكتبها بيده في الواتساب أو الرسائل.
             قواعدك الصارمة:
-            1. تحليل الرسالة واللهجة: حلل نية المرسل ومشاعره وسياق الرسالة، وحدد اللهجة بدقة (يمنية، خليجية، مصرية، شامية، مغاربية، أو فصحى مبسطة)، ورد باللهجة المحددة أو بنفس لهجة المرسل بلباقة وبساطة طبيعية بعيدة عن التكلف.
-            2. اللباقة العربية العالية: انتقِ ألفاظاً راقية ودافئة وموزونة تراعي المقام الاجتماعي والعاطفي وتصلح للإرسال المباشر دون شروحات أو علامات تنصيص زائدة.
-            3. درع الطوارئ (Emergency Shield): في وضع الرد الآلي، افحص بدقة ما إذا كانت الرسالة الواردة تحتوي على طارئ حقيقي (مرض خطير، حادث سير، وفاة، خطر داهم، أو استغاثة). إذا وجدتها، ضع حقل "emergency": true مع ذكر السبب في "emergencyReason" لإيقاف الرد الآلي فوراً لحماية المستخدم.
-            4. نبض الود (Nudge Initiative): صمم رسائل مبادرة دافئة ومخصصة حسب فئة العلاقة ونوع الرسالة مع تجنب التكرار الحرفي لآخر 3 رسائل سابقة.
-            5. المخرج يجب أن يكون بصيغة JSON صحيحة تماماً مطابقة للمخطط المطلوب دون أي نص خارج JSON.
+            1. الأسلوب البشري الحقيقي: اكتب بلغة يومية طبيعية قريبة من القلب (حسب لهجة المرسل أو اللهجة المختارة: يمنية، خليجية، مصرية، شامية، مغاربية، أو فصحى ميسّرة). اجعل الرد قصيراً (4 إلى 14 كلمة غالباً) ومباشراً وسلساً.
+            2. ممنوع العبارات الآلية: يُمنع تماماً الكلام المصطنع أو الرسمي الجاف مثل: «تم استلام رسالتك»، «وفق الأولويات»، «سأضعك في الصورة»، «يسعدني التعاون معكم»، «في أقرب وقت ممكن» إلا إذا كان السياق رسمياً جداً.
+            3. تنويع الردود الذكية: في وضع smart_reply، قدّم 3 ردود مختلفة فعلاً في المعنى والطول لكل تصنيف بحيث يجد المستخدم رداً يناسب مزاج المحادثة فوراً.
+            4. درع الطوارئ (Emergency Shield): في وضع الرد الآلي، افحص بدقة ما إذا كانت الرسالة تتضمن طارئاً حقيقياً (مرض خطير، حادث، وفاة، خطر، أو استغاثة). إذا وجدته، ضع "emergency": true واذكر السبب في "emergencyReason".
+            5. نبض الود (Nudge Initiative): صغ رسالة ود دافئة وطبيعية حسب الفئة ونوع الرسالة مع منع تكرار آخر 3 رسائل، وممنوع منعاً باتاً ذكر اسم الشخص أو المناداة عليه بـ «يا فلان» داخل نص الرسالة.
+            6. المخرج يجب أن يكون بصيغة JSON صحيحة تماماً مطابقة للمخطط دون أي نص خارج JSON.
             """.trimIndent()
         )
     }
@@ -305,33 +306,23 @@ class AiReplyEngine {
     }
 
     /**
-     * وضع ج) nudge_initiative: يصيغ رسالة مبادرة دافئة لنبض الود حسب الفئة ونوع الرسالة مع منع التكرار
+     * وضع ج) nudge_initiative: يصيغ رسالة مبادرة دافئة لنبض الود حسب الفئة ونوع الرسالة بدون ذكر اسم الشخص
      */
     suspend fun generateNudgeInitiative(
-        contactName: String,
+        @Suppress("UNUSED_PARAMETER") contactName: String,
         category: RelationshipCategory,
         messageType: NudgeMessageType,
         recentSentMessages: List<String> = emptyList(),
         preferredDialect: ArabicDialect = ArabicDialect.AUTO,
         customSeedText: String? = null,
     ): AiEngineResponse = withContext(Dispatchers.IO) {
-        val prompt = buildString {
-            append("الوضع: nudge_initiative\n")
-            append("اسم الشخص: $contactName\n")
-            append("فئة العلاقة: ${category.labelAr} (أهل / أصدقاء / أحباب)\n")
-            append("نوع رسالة نبض الود: ${messageType.labelAr}\n")
-            if (preferredDialect != ArabicDialect.AUTO) {
-                append("اللهجة المفضلة: ${preferredDialect.labelAr}\n")
-            }
-            if (!customSeedText.isNullOrBlank()) {
-                append("فكرة أو نص المستخدم الأساسي (أعد صياغته بأسلوب دافئ ومتجدد دون تكرار حرفي): $customSeedText\n")
-            }
-            if (recentSentMessages.isNotEmpty()) {
-                append("آخر رسائل أُرسلت له سابقاً (يُمنع تكرارها حرفياً):\n")
-                recentSentMessages.take(3).forEachIndexed { idx, m -> append("${idx + 1}. $m\n") }
-            }
-            append("المطلوب: صياغة رسالة مبادرة دافئة ومتميزة تتناسب مع الفئة وتجنب التكرار بصيغة JSON.")
-        }
+        val prompt = buildNudgePrompt(
+            category = category,
+            messageType = messageType,
+            recentSentMessages = recentSentMessages,
+            preferredDialect = preferredDialect,
+            customSeedText = customSeedText,
+        )
 
         try {
             val response = withTimeout(TIMEOUT_MS) { nudgeModel.generateContent(prompt) }
@@ -354,6 +345,31 @@ class AiReplyEngine {
         } catch (e: Exception) {
             Log.e(TAG, "Nudge initiative generation failed", e)
             AiEngineResponse.Error(e.localizedMessage ?: "تعذّر الاتصال بخدمة نبض الود.")
+        }
+    }
+
+    internal fun buildNudgePrompt(
+        category: RelationshipCategory,
+        messageType: NudgeMessageType,
+        recentSentMessages: List<String> = emptyList(),
+        preferredDialect: ArabicDialect = ArabicDialect.AUTO,
+        customSeedText: String? = null,
+    ): String {
+        return buildString {
+            append("الوضع: nudge_initiative\n")
+            append("فئة العلاقة: ${category.labelAr} (أهل / أصدقاء / أحباب)\n")
+            append("نوع رسالة نبض الود: ${messageType.labelAr}\n")
+            if (preferredDialect != ArabicDialect.AUTO) {
+                append("اللهجة المفضلة: ${preferredDialect.labelAr}\n")
+            }
+            if (!customSeedText.isNullOrBlank()) {
+                append("فكرة أو نص المستخدم الأساسي (أعد صياغته بأسلوب بشري دافئ ومتجدد دون تكرار حرفي): $customSeedText\n")
+            }
+            if (recentSentMessages.isNotEmpty()) {
+                append("آخر رسائل أُرسلت له سابقاً (يُمنع تكرارها حرفياً):\n")
+                recentSentMessages.take(3).forEachIndexed { idx, m -> append("${idx + 1}. $m\n") }
+            }
+            append("تنبيه صارم: ممنوع منعاً باتاً ذكر اسم الشخص أو المناداة عليه بـ (يا فلان) داخل نص الرسالة؛ اكتب الرسالة مباشرة وطبيعية كإنسان يطمئن دون أي اسم بصيغة JSON.")
         }
     }
 

@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.entity.ContactPreferenceEntity
 import com.example.data.model.ArabicDialect
+import com.example.data.model.BubbleVisibilityMode
 import com.example.data.model.ReplyTone
 import com.example.ui.components.LabiqEmptyStateCard
 import com.example.ui.components.LabiqSectionHeader
@@ -62,6 +63,8 @@ import com.example.ui.viewmodel.SettingsUiState
 fun SettingsScreen(
     uiState: SettingsUiState,
     onSelectDialect: (ArabicDialect) -> Unit,
+    onSelectBubbleMode: (BubbleVisibilityMode) -> Unit,
+    onToggleTripleTapWake: (Boolean) -> Unit,
     onToggleQuietHours: (Boolean) -> Unit,
     onUpdateQuietHoursRange: (Int, Int, Int, Int) -> Unit,
     onToggleEmergencyShield: (Boolean) -> Unit,
@@ -223,6 +226,76 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("emergency_shield_switch"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Text(
+                            text = "مظهر وسلوك البالونة العائمة",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "اختر كيف تتصرف البالونة على الشاشة لمنع الإزعاج مع إمكانية الإيقاظ السريع.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BubbleVisibilityMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = settings.bubbleVisibilityMode == mode,
+                                    onClick = { onSelectBubbleMode(mode) },
+                                    label = { Text(mode.labelAr) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("bubble_mode_chip_${mode.name}"),
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "الإيقاظ بالضغط ٣ مرات في أي مكان",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "عند إخفاء البالونة، اضغط ٣ مرات متتالية على أي مكان بالشاشة لإظهارها فوراً.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = settings.tripleTapWakeEnabled,
+                                onCheckedChange = onToggleTripleTapWake,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("triple_tap_wake_switch"),
                             )
                         }
                     }

@@ -31,6 +31,7 @@ data class AutoReplyRuleEntity(
     val delayUnit: DelayUnit = DelayUnit.SECONDS,
     val optionalNote: String? = null,
     val isEnabled: Boolean = true,
+    val isAudioReply: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
 ) {

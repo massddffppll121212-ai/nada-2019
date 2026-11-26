@@ -269,8 +269,10 @@ fun MessageHistoryItemCard(
 
 fun MessagingPlatform.shortAr(): String = when (this) {
     MessagingPlatform.SMS -> "SMS"
-    MessagingPlatform.WHATSAPP -> "واتساب"
-    MessagingPlatform.BOTH -> "SMS وواتساب"
+    MessagingPlatform.WHATSAPP -> "كلا واتساب"
+    MessagingPlatform.WHATSAPP_OFFICIAL -> "واتساب الرسمي"
+    MessagingPlatform.WHATSAPP_BUSINESS -> "واتساب للأعمال"
+    MessagingPlatform.BOTH -> "SMS وكلا واتساب"
 }
 
 fun formatArabicTime(hour: Int, minute: Int): String {

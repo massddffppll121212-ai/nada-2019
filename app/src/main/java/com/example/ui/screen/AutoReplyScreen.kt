@@ -78,6 +78,7 @@ fun AutoReplyScreen(
         delayValue: Int,
         delayUnit: DelayUnit,
         optionalNote: String?,
+        isAudioReply: Boolean,
     ) -> Unit,
     onToggleRule: (Long, Boolean) -> Unit,
     onDeleteRule: (Long) -> Unit,
@@ -113,7 +114,7 @@ fun AutoReplyScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "يقرأ رسالة جهة الاتصال المحددة، يتحقق من درع الطوارئ وفترة التهدئة (5 دقائق)، ويعرض معاينة فورية قبل الإرسال.",
+                            text = "يقرأ رسالة جهة الاتصال المحددة، يتحقق من درع الطوارئ وفترة التهدئة (5 دقائق)، ويدعم الرد الصوتي بالذكاء الاصطناعي (TTS).",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                         )
@@ -200,8 +201,8 @@ fun AutoReplyScreen(
             uiState = uiState,
             onOpenContactPicker = onOpenContactPicker,
             onRequestContactsPermission = onRequestContactsPermission,
-            onSave = { phone, name, platform, tone, delayVal, delayUnit, note ->
-                onAddRule(phone, name, platform, tone, delayVal, delayUnit, note)
+            onSave = { phone, name, platform, tone, delayVal, delayUnit, note, isAudio ->
+                onAddRule(phone, name, platform, tone, delayVal, delayUnit, note, isAudio)
                 showAddDialog = false
             },
             onDismiss = { showAddDialog = false },
@@ -285,6 +286,13 @@ private fun AutoReplyRuleCard(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     icon = Icons.Filled.Schedule,
                 )
+                if (rule.isAudioReply) {
+                    LabiqStatusPill(
+                        label = "🔊 رد صوتي ذكي (TTS)",
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                }
             }
 
             if (!rule.optionalNote.isNullOrBlank()) {
@@ -313,6 +321,7 @@ private fun AddAutoReplyRuleDialog(
         delayValue: Int,
         delayUnit: DelayUnit,
         note: String?,
+        isAudioReply: Boolean,
     ) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -323,6 +332,7 @@ private fun AddAutoReplyRuleDialog(
     var delayText by remember { mutableStateOf("15") }
     var selectedDelayUnit by remember { mutableStateOf(DelayUnit.SECONDS) }
     var noteInput by remember { mutableStateOf("") }
+    var isAudioReply by remember { mutableStateOf(false) }
     var showContactPicker by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -454,6 +464,33 @@ private fun AddAutoReplyRuleDialog(
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "الرد الصوتي بالذكاء الاصطناعي (TTS)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "تحويل وتوليد الرد الآلي إلى صوت مسموع بذكاء",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = isAudioReply,
+                        onCheckedChange = { isAudioReply = it },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("auto_reply_audio_switch"),
+                    )
+                }
             }
         },
         confirmButton = {
@@ -468,6 +505,7 @@ private fun AddAutoReplyRuleDialog(
                         delayVal,
                         selectedDelayUnit,
                         noteInput,
+                        isAudioReply,
                     )
                 },
                 enabled = phoneInput.isNotBlank(),

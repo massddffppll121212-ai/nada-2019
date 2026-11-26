@@ -128,15 +128,14 @@ class NudgeAlarmReceiver : BroadcastReceiver() {
         }
     }
 
-    private fun fallbackNudgeText(rule: NudgeRuleEntity): String {
-        val name = rule.contactName.ifBlank { "الغالي" }
+    internal fun fallbackNudgeText(rule: NudgeRuleEntity): String {
         return when (rule.messageType) {
-            NudgeMessageType.LOVE -> "الله يحفظك لي يا $name، وجودك في حياتي نعمة لا تُقدّر بثمن."
-            NudgeMessageType.MORNING -> "صباح الخير والرضا يا $name، أسأل الله أن يفتح لك أبواب الخير اليوم."
-            NudgeMessageType.JUMAA -> "جمعة مباركة يا $name، أسأل الله أن يتقبل دعاءك ويبارك لك في يومك."
+            NudgeMessageType.LOVE -> "الله يحفظك لي ويديمك نعمة في حياتي، طمّني عنك وعن يومك؟"
+            NudgeMessageType.MORNING -> "صباح الخير والرضا، أسأل الله أن يفتح لك أبواب الخير والتوفيق اليوم."
+            NudgeMessageType.JUMAA -> "جمعة مباركة، أسأل الله أن يتقبل دعاءك ويبارك لك في يومك ويحفظك."
             NudgeMessageType.CUSTOM -> rule.customMessageText?.takeIf { it.isNotBlank() }
-                ?: "السلام عليكم يا $name، طمّني عنك وعن أخبارك؟"
-            else -> "السلام عليكم يا $name، طمّني عنك عساك بألف خير وسلامة."
+                ?: "السلام عليكم، خطر ببالي أطمن عليك وأشوف أخبارك؟"
+            else -> "السلام عليكم، كيف حالك وعساك بألف خير؟ حبيت أطمن عليك."
         }
     }
 
@@ -144,16 +143,36 @@ class NudgeAlarmReceiver : BroadcastReceiver() {
         val digits = rule.normalizedPhone.filter { it.isDigit() }
         if (digits.isEmpty()) return
 
-        val intent = if (rule.platform == MessagingPlatform.SMS) {
-            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${rule.normalizedPhone}")).apply {
+        if (rule.platform == MessagingPlatform.SMS) {
+            val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${rule.normalizedPhone}")).apply {
                 putExtra("sms_body", message)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-        } else {
-            val encoded = Uri.encode(message)
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digits?text=$encoded"))
+            runCatching { context.startActivity(smsIntent) }
+            return
         }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+
+        val encoded = Uri.encode(message)
+        val waUri = Uri.parse("https://wa.me/$digits?text=$encoded")
+        val targetPackage = rule.platform.targetWhatsAppPackage
+
+        val targetedIntent = Intent(Intent.ACTION_VIEW, waUri).apply {
+            if (targetPackage != null) {
+                setPackage(targetPackage)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launchedTargeted = runCatching {
+            context.startActivity(targetedIntent)
+            true
+        }.getOrDefault(false)
+
+        if (!launchedTargeted && targetPackage != null) {
+            val fallbackIntent = Intent(Intent.ACTION_VIEW, waUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(fallbackIntent) }
+        }
     }
 
     private fun postNudgeNotification(context: Context, contactName: String, body: String) {

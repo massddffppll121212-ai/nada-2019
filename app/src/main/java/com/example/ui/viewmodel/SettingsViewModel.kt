@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.LabiqApplication
 import com.example.data.local.entity.ContactPreferenceEntity
 import com.example.data.model.ArabicDialect
+import com.example.data.model.BubbleVisibilityMode
 import com.example.data.model.ReplyTone
 import com.example.data.settings.LabiqSettings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             settingsRepository.setDefaultDialect(dialect)
             feedbackFlow.value = "تم تعيين اللهجة الافتراضية: ${dialect.labelAr}"
+        }
+    }
+
+    fun setBubbleVisibilityMode(mode: BubbleVisibilityMode) {
+        viewModelScope.launch {
+            settingsRepository.setBubbleVisibilityMode(mode)
+            feedbackFlow.value = "تم ضبط مظهر البالونة: ${mode.labelAr}"
+        }
+    }
+
+    fun setTripleTapWakeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setTripleTapWakeEnabled(enabled)
+            feedbackFlow.value = if (enabled) {
+                "تم تفعيل إظهار البالونة بالضغط ٣ مرات في أي مكان"
+            } else {
+                "تم إيقاف إيماءة الضغط ٣ مرات"
+            }
         }
     }
 

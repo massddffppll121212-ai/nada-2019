@@ -106,6 +106,7 @@ class AutoReplyViewModel(application: Application) : AndroidViewModel(applicatio
         delayValue: Int,
         delayUnit: DelayUnit,
         optionalNote: String?,
+        isAudioReply: Boolean,
     ) {
         val cleanedPhone = contactMatcher.sanitizeInput(rawPhone)
         if (cleanedPhone.isBlank()) {
@@ -130,9 +131,14 @@ class AutoReplyViewModel(application: Application) : AndroidViewModel(applicatio
                     delayUnit = delayUnit,
                     optionalNote = optionalNote?.trim()?.takeIf { it.isNotEmpty() },
                     isEnabled = true,
+                    isAudioReply = isAudioReply,
                 )
             )
-            feedbackFlow.value = "تمت إضافة قاعدة الرد الآلي لـ $resolvedName"
+            feedbackFlow.value = if (isAudioReply) {
+                "تمت إضافة قاعدة الرد الصوتي بالذكاء الاصطناعي لـ $resolvedName"
+            } else {
+                "تمت إضافة قاعدة الرد الآلي لـ $resolvedName"
+            }
         }
     }
 

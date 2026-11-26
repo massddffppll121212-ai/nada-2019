@@ -14,9 +14,12 @@ data class ChatAppInfo(
 
 object SupportedChatApps {
 
+    const val PACKAGE_WHATSAPP_OFFICIAL = "com.whatsapp"
+    const val PACKAGE_WHATSAPP_BUSINESS = "com.whatsapp.w4b"
+
     private val KNOWN_APPS: Map<String, ChatAppInfo> = listOf(
-        ChatAppInfo("com.whatsapp", "واتساب", MessagingPlatform.WHATSAPP),
-        ChatAppInfo("com.whatsapp.w4b", "واتساب للأعمال", MessagingPlatform.WHATSAPP),
+        ChatAppInfo(PACKAGE_WHATSAPP_OFFICIAL, "واتساب الرسمي", MessagingPlatform.WHATSAPP_OFFICIAL),
+        ChatAppInfo(PACKAGE_WHATSAPP_BUSINESS, "واتساب للأعمال", MessagingPlatform.WHATSAPP_BUSINESS),
         ChatAppInfo("org.telegram.messenger", "تيليجرام", MessagingPlatform.BOTH),
         ChatAppInfo("org.telegram.messenger.web", "تيليجرام", MessagingPlatform.BOTH),
         ChatAppInfo("org.thunderdog.challegram", "تيليجرام X", MessagingPlatform.BOTH),
@@ -43,7 +46,21 @@ object SupportedChatApps {
     }
 
     fun isWhatsApp(packageName: String): Boolean {
-        return packageName == "com.whatsapp" || packageName == "com.whatsapp.w4b"
+        return packageName == PACKAGE_WHATSAPP_OFFICIAL || packageName == PACKAGE_WHATSAPP_BUSINESS
+    }
+
+    fun whatsAppLabel(packageName: String?): String = when (packageName) {
+        PACKAGE_WHATSAPP_OFFICIAL -> "واتساب الرسمي"
+        PACKAGE_WHATSAPP_BUSINESS -> "واتساب للأعمال"
+        else -> "واتساب"
+    }
+
+    fun toggleOtherWhatsAppPackage(currentPackage: String?): String {
+        return if (currentPackage == PACKAGE_WHATSAPP_BUSINESS) {
+            PACKAGE_WHATSAPP_OFFICIAL
+        } else {
+            PACKAGE_WHATSAPP_BUSINESS
+        }
     }
 
     fun isSmsApp(packageName: String): Boolean {

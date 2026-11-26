@@ -96,6 +96,9 @@ class LabiqRepository(private val database: LabiqDatabase) {
     suspend fun saveNudgeRule(rule: NudgeRuleEntity): Long =
         nudgeRuleDao.insert(rule)
 
+    suspend fun updateNudgeRule(rule: NudgeRuleEntity) =
+        nudgeRuleDao.update(rule)
+
     suspend fun setNudgePaused(id: Long, paused: Boolean) =
         nudgeRuleDao.setPaused(id, paused)
 

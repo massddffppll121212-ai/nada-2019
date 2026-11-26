@@ -156,6 +156,62 @@ class NudgeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateNudgeRule(
+        ruleId: Long,
+        rawPhone: String,
+        contactName: String,
+        category: RelationshipCategory,
+        platform: MessagingPlatform,
+        repeatInterval: Int,
+        repeatUnit: RepeatUnit,
+        scheduledHour: Int,
+        scheduledMinute: Int,
+        messageType: NudgeMessageType,
+        customMessageText: String?,
+        smartVariationEnabled: Boolean,
+    ) {
+        val cleanedPhone = contactMatcher.sanitizeInput(rawPhone)
+        if (cleanedPhone.isBlank()) {
+            feedbackFlow.value = "يرجى إدخال رقم الهاتف أو اختيار جهة اتصال"
+            return
+        }
+
+        viewModelScope.launch {
+            val existing = repository.getNudgeRuleById(ruleId) ?: return@launch
+            val normalized = contactMatcher.normalizePhone(cleanedPhone)
+            val resolvedName = contactName.trim().ifBlank {
+                contactMatcher.findContactByPhone(cleanedPhone)?.displayName ?: cleanedPhone
+            }
+
+            val updatedBase = existing.copy(
+                phoneNumber = cleanedPhone,
+                normalizedPhone = normalized,
+                contactName = resolvedName,
+                relationshipCategory = category,
+                platform = platform,
+                repeatInterval = repeatInterval.coerceAtLeast(1),
+                repeatUnit = repeatUnit,
+                scheduledHour = scheduledHour.coerceIn(0, 23),
+                scheduledMinute = scheduledMinute.coerceIn(0, 59),
+                messageType = messageType,
+                customMessageText = customMessageText?.trim()?.takeIf { it.isNotEmpty() },
+                smartVariationEnabled = smartVariationEnabled,
+            )
+
+            val settings = app.settingsRepository.currentSettings()
+            val nextTrigger = nudgeEngine.calculateNextTriggerTime(updatedBase, settings = settings)
+            val finalRule = updatedBase.copy(nextTriggerAt = nextTrigger)
+
+            repository.updateNudgeRule(finalRule)
+            nudgeEngine.cancelNudgeAlarm(ruleId)
+            if (!finalRule.isPaused) {
+                nudgeEngine.scheduleNudgeAlarm(finalRule)
+            }
+
+            feedbackFlow.value = "تم تعديل رسالة الود لـ $resolvedName وحفظها"
+        }
+    }
+
     fun togglePaused(rule: NudgeRuleEntity) {
         val nextPaused = !rule.isPaused
         viewModelScope.launch {

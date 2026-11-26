@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.ArabicDialect
+import com.example.data.model.BubbleVisibilityMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -30,6 +31,8 @@ data class LabiqSettings(
     val quietEndHour: Int = 7,
     val quietEndMinute: Int = 0,
     val emergencyShieldEnabled: Boolean = true,
+    val bubbleVisibilityMode: BubbleVisibilityMode = BubbleVisibilityMode.AUTO_HIDE_TRIPLE_TAP,
+    val tripleTapWakeEnabled: Boolean = true,
 ) {
     /**
      * يتحقق مما إذا كانت الساعة والدقيقة تقع ضمن ساعات الهدوء المحددة
@@ -63,6 +66,8 @@ class LabiqSettingsRepository(private val context: Context) {
         val QUIET_END_HOUR = intPreferencesKey("quiet_end_hour")
         val QUIET_END_MINUTE = intPreferencesKey("quiet_end_minute")
         val EMERGENCY_SHIELD_ENABLED = booleanPreferencesKey("emergency_shield_enabled")
+        val BUBBLE_VISIBILITY_MODE = stringPreferencesKey("bubble_visibility_mode")
+        val TRIPLE_TAP_WAKE_ENABLED = booleanPreferencesKey("triple_tap_wake_enabled")
     }
 
     val settingsFlow: Flow<LabiqSettings> = context.labiqDataStore.data
@@ -115,11 +120,28 @@ class LabiqSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setBubbleVisibilityMode(mode: BubbleVisibilityMode) {
+        context.labiqDataStore.edit { prefs ->
+            prefs[Keys.BUBBLE_VISIBILITY_MODE] = mode.name
+        }
+    }
+
+    suspend fun setTripleTapWakeEnabled(enabled: Boolean) {
+        context.labiqDataStore.edit { prefs ->
+            prefs[Keys.TRIPLE_TAP_WAKE_ENABLED] = enabled
+        }
+    }
+
     private fun Preferences.toLabiqSettings(): LabiqSettings {
         val dialectName = this[Keys.DEFAULT_DIALECT]
         val dialect = dialectName?.let {
             runCatching { ArabicDialect.valueOf(it) }.getOrNull()
         } ?: ArabicDialect.AUTO
+
+        val visibilityModeName = this[Keys.BUBBLE_VISIBILITY_MODE]
+        val visibilityMode = visibilityModeName?.let {
+            runCatching { BubbleVisibilityMode.valueOf(it) }.getOrNull()
+        } ?: BubbleVisibilityMode.AUTO_HIDE_TRIPLE_TAP
 
         return LabiqSettings(
             masterEnabled = this[Keys.MASTER_ENABLED] ?: false,
@@ -130,6 +152,8 @@ class LabiqSettingsRepository(private val context: Context) {
             quietEndHour = this[Keys.QUIET_END_HOUR] ?: 7,
             quietEndMinute = this[Keys.QUIET_END_MINUTE] ?: 0,
             emergencyShieldEnabled = this[Keys.EMERGENCY_SHIELD_ENABLED] ?: true,
+            bubbleVisibilityMode = visibilityMode,
+            tripleTapWakeEnabled = this[Keys.TRIPLE_TAP_WAKE_ENABLED] ?: true,
         )
     }
 }

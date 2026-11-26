@@ -5,8 +5,38 @@ package com.example.data.model
  */
 enum class MessagingPlatform(val labelAr: String) {
     SMS("رسائل SMS"),
-    WHATSAPP("واتساب"),
-    BOTH("كلاهما (SMS وواتساب)"),
+    WHATSAPP("كلا واتساب (الرسمي والأعمال)"),
+    WHATSAPP_OFFICIAL("واتساب الرسمي"),
+    WHATSAPP_BUSINESS("واتساب للأعمال"),
+    BOTH("SMS وكلا واتساب");
+
+    val isWhatsAppFamily: Boolean
+        get() = this == WHATSAPP || this == WHATSAPP_OFFICIAL || this == WHATSAPP_BUSINESS
+
+    val targetWhatsAppPackage: String?
+        get() = when (this) {
+            WHATSAPP_OFFICIAL -> "com.whatsapp"
+            WHATSAPP_BUSINESS -> "com.whatsapp.w4b"
+            else -> null
+        }
+}
+
+/**
+ * وضع ظهور البالونة العائمة على الشاشة
+ */
+enum class BubbleVisibilityMode(val labelAr: String, val descriptionAr: String) {
+    AUTO_HIDE_TRIPLE_TAP(
+        labelAr = "اختفاء ذكي (٣ ضغطات)",
+        descriptionAr = "تختفي تلقائياً عند عدم الاستخدام وتظهر عند الضغط ٣ مرات في أي مكان",
+    ),
+    ULTRA_TRANSPARENT(
+        labelAr = "شفافة جداً",
+        descriptionAr = "تتحول لدائرة شبه شفافة لا تحجب المحتوى وتبرز عند اللمس أو ٣ ضغطات",
+    ),
+    ALWAYS_VISIBLE(
+        labelAr = "ظاهرة دائماً",
+        descriptionAr = "تبقى ظاهرة بشكل مستمر مع إمكانية طيّها يدوياً للحافة",
+    ),
 }
 
 /**

@@ -2,6 +2,7 @@ package com.example.service
 
 import android.annotation.SuppressLint
 import android.app.Notification
+import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -26,14 +27,18 @@ import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.LabiqApplication
 import com.example.R
+import com.example.ai.AiEngineResponse
+import com.example.ai.LabiqAiResult
 import com.example.data.local.entity.ContactPreferenceEntity
 import com.example.data.local.entity.MessageHistoryEntity
+import com.example.data.model.BubbleVisibilityMode
 import com.example.data.model.MessageSourceType
 import com.example.data.model.MessagingPlatform
 import com.example.data.model.ReplyStyleCategory
-import com.example.ai.AiEngineResponse
 import com.example.messaging.CategorizedReplyGroup
 import com.example.messaging.IncomingChatMessage
+import com.example.messaging.ReplyRefinementStyle
+import com.example.messaging.SupportedChatApps
 import com.example.ui.theme.LabiqTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,10 +55,9 @@ import kotlinx.coroutines.launch
 
 /**
  * خدمة الزر والبالونة العائمة فوق التطبيقات (WindowManager):
- * - تعرض زراً عائماً دائرياً بجانب الكيبورد قابل للسحب والطي.
- * - عند الضغط عليه تنبثق بالونة الردود المصنفة بالألوان الستة، مرتبة تلقائياً
- *   حسب سجل ContactPreferenceEntity للشخص.
- * - عند اختيار رد، يُنسخ للحافظة وتُحاول الخدمة إدراجه/إرساله وتحديث عدّاد التفضيل.
+ * - تدعم الإخفاء الذكي أو الشفافية الفائقة مع الإيقاظ بثلاث ضغطات في أي مكان على الشاشة.
+ * - تعرض بالونة ردود بشرية مصنفة مع أبرز خيار مرشح، أدوات تحسين بلمسة، وتعديل فوري.
+ * - تدعم حسابي واتساب (الرسمي والأعمال) وتحدّث تفضيلات الشخص عند كل اختيار.
  */
 class FloatingBubbleService : Service() {
 
@@ -64,12 +68,17 @@ class FloatingBubbleService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val uiStateFlow = MutableStateFlow(FloatingBubbleUiState())
+    private val tripleTapDetector = TripleTapDetector()
 
     private var savedCircleX: Int = 24
     private var savedCircleY: Int = 620
     private var lastAnalyzedMessageId: String? = null
+    private var lastShownIncomingId: String? = null
     private var cachedSmartReplyForMessage: Pair<String, AiEngineResponse.SmartReplySuccess>? = null
     private var autoAnalysisJob: Job? = null
+    private var idleVisibilityJob: Job? = null
+    private var isInlineEditing: Boolean = false
+    private var hasShownStealthHintToast: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -87,7 +96,9 @@ class FloatingBubbleService : Service() {
 
         overlayLifecycleOwner = OverlayLifecycleOwner().apply { onCreate() }
         attachOverlayView()
+        observeSettings()
         observeIncomingMessageAndPreferences()
+        scheduleIdleBehavior()
         _isRunning.value = true
     }
 
@@ -112,6 +123,7 @@ class FloatingBubbleService : Service() {
             ACTION_STOP -> stopSelf()
             ACTION_EXPAND -> setMode(BubbleMode.EXPANDED_BALLOON)
             ACTION_COLLAPSE -> setMode(BubbleMode.COLLAPSED_CIRCLE)
+            ACTION_STEALTH_HIDE -> setMode(BubbleMode.STEALTH_HIDDEN)
         }
 
         return START_STICKY
@@ -119,6 +131,8 @@ class FloatingBubbleService : Service() {
 
     override fun onDestroy() {
         _isRunning.value = false
+        idleVisibilityJob?.cancel()
+        autoAnalysisJob?.cancel()
         serviceScope.cancel()
         overlayView?.let { view ->
             runCatching { windowManager.removeView(view) }
@@ -161,10 +175,33 @@ class FloatingBubbleService : Service() {
             setViewTreeSavedStateRegistryOwner(overlayLifecycleOwner)
 
             setOnTouchListener { _, event ->
-                if (event.action == MotionEvent.ACTION_OUTSIDE &&
-                    uiStateFlow.value.mode == BubbleMode.EXPANDED_BALLOON
-                ) {
-                    setMode(BubbleMode.COLLAPSED_CIRCLE)
+                if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                    val state = uiStateFlow.value
+                    when (state.mode) {
+                        BubbleMode.EXPANDED_BALLOON -> {
+                            if (!isInlineEditing) {
+                                val targetIdleMode = if (state.visibilityMode == BubbleVisibilityMode.AUTO_HIDE_TRIPLE_TAP) {
+                                    BubbleMode.STEALTH_HIDDEN
+                                } else {
+                                    BubbleMode.COLLAPSED_CIRCLE
+                                }
+                                setMode(targetIdleMode)
+                            }
+                        }
+                        BubbleMode.STEALTH_HIDDEN,
+                        BubbleMode.COLLAPSED_CIRCLE,
+                        BubbleMode.FOLDED_TAB,
+                        -> {
+                            if (state.tripleTapWakeEnabled && tripleTapDetector.registerTap()) {
+                                setMode(BubbleMode.EXPANDED_BALLOON)
+                                Toast.makeText(
+                                    this@FloatingBubbleService,
+                                    "تم إظهار بالونة لَبِق",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    }
                 }
                 false
             }
@@ -176,21 +213,54 @@ class FloatingBubbleService : Service() {
                         uiState = state,
                         onExpand = { setMode(BubbleMode.EXPANDED_BALLOON) },
                         onCollapse = { setMode(BubbleMode.COLLAPSED_CIRCLE) },
+                        onStealthHide = {
+                            if (state.tripleTapWakeEnabled) {
+                                setMode(BubbleMode.STEALTH_HIDDEN)
+                                if (!hasShownStealthHintToast) {
+                                    hasShownStealthHintToast = true
+                                    Toast.makeText(
+                                        this@FloatingBubbleService,
+                                        "تم إخفاء البالونة — اضغط ٣ مرات في أي مكان لإظهارها",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            } else {
+                                setMode(BubbleMode.FOLDED_TAB)
+                            }
+                        },
                         onFoldToggle = {
                             val next = when (state.mode) {
                                 BubbleMode.FOLDED_TAB -> BubbleMode.COLLAPSED_CIRCLE
                                 BubbleMode.COLLAPSED_CIRCLE -> BubbleMode.FOLDED_TAB
                                 BubbleMode.EXPANDED_BALLOON -> BubbleMode.FOLDED_TAB
+                                BubbleMode.STEALTH_HIDDEN -> BubbleMode.EXPANDED_BALLOON
                             }
                             setMode(next)
                         },
                         onDragDelta = ::handleDragDelta,
                         onSelectCategory = { category ->
-                            uiStateFlow.update { it.copy(selectedCategory = category, aiErrorMessage = null) }
+                            uiStateFlow.update {
+                                it.copy(
+                                    selectedCategory = category,
+                                    activeRefinement = null,
+                                    aiErrorMessage = null,
+                                )
+                            }
                         },
-                        onGenerateAiForCategory = ::generateAiRepliesForCategory,
+                        onRefineStyle = ::handleStyleRefinement,
+                        onGenerateAiForCategory = { cat -> generateAiRepliesForCategory(cat, null) },
                         onPickReply = ::handleReplySelection,
+                        onToggleWhatsAppAccount = {
+                            uiStateFlow.update { current ->
+                                val nextPkg = SupportedChatApps.toggleOtherWhatsAppPackage(current.targetWhatsAppPackage)
+                                current.copy(
+                                    targetWhatsAppPackage = nextPkg,
+                                    feedbackBanner = "تم اختيار ${SupportedChatApps.whatsAppLabel(nextPkg)} للإرسال",
+                                )
+                            }
+                        },
                         onOpenInChatApp = ::openInChatApp,
+                        onInlineEditFocusChange = ::setOverlayFocusableForEdit,
                     )
                 }
             }
@@ -200,7 +270,98 @@ class FloatingBubbleService : Service() {
         windowManager.addView(composeView, params)
     }
 
-    private fun generateAiRepliesForCategory(category: ReplyStyleCategory) {
+    private fun observeSettings() {
+        val app = applicationContext as LabiqApplication
+        serviceScope.launch {
+            app.settingsRepository.settingsFlow.collectLatest { settings ->
+                uiStateFlow.update {
+                    it.copy(
+                        visibilityMode = settings.bubbleVisibilityMode,
+                        tripleTapWakeEnabled = settings.tripleTapWakeEnabled,
+                        isGhostTransparent = if (settings.bubbleVisibilityMode == BubbleVisibilityMode.ALWAYS_VISIBLE) {
+                            false
+                        } else {
+                            it.isGhostTransparent
+                        },
+                    )
+                }
+                if (settings.bubbleVisibilityMode == BubbleVisibilityMode.ALWAYS_VISIBLE &&
+                    uiStateFlow.value.mode == BubbleMode.STEALTH_HIDDEN
+                ) {
+                    setMode(BubbleMode.COLLAPSED_CIRCLE)
+                } else {
+                    scheduleIdleBehavior()
+                }
+            }
+        }
+    }
+
+    private fun scheduleIdleBehavior() {
+        idleVisibilityJob?.cancel()
+        val state = uiStateFlow.value
+        if (state.mode == BubbleMode.EXPANDED_BALLOON || state.mode == BubbleMode.STEALTH_HIDDEN) {
+            return
+        }
+
+        when (state.visibilityMode) {
+            BubbleVisibilityMode.AUTO_HIDE_TRIPLE_TAP -> {
+                idleVisibilityJob = serviceScope.launch {
+                    delay(AUTO_FADE_DELAY_MS)
+                    uiStateFlow.update { it.copy(isGhostTransparent = true) }
+                    delay(AUTO_HIDE_DELAY_MS)
+                    if (uiStateFlow.value.mode != BubbleMode.EXPANDED_BALLOON) {
+                        setMode(BubbleMode.STEALTH_HIDDEN)
+                    }
+                }
+            }
+            BubbleVisibilityMode.ULTRA_TRANSPARENT -> {
+                idleVisibilityJob = serviceScope.launch {
+                    delay(AUTO_FADE_DELAY_MS)
+                    if (uiStateFlow.value.mode != BubbleMode.EXPANDED_BALLOON) {
+                        uiStateFlow.update { it.copy(isGhostTransparent = true) }
+                    }
+                }
+            }
+            BubbleVisibilityMode.ALWAYS_VISIBLE -> {
+                uiStateFlow.update { it.copy(isGhostTransparent = false) }
+            }
+        }
+    }
+
+    private fun handleStyleRefinement(category: ReplyStyleCategory, style: ReplyRefinementStyle) {
+        val app = applicationContext as LabiqApplication
+        val incoming = uiStateFlow.value.incomingMessage
+
+        serviceScope.launch {
+            val recent = if (incoming != null && incoming.normalizedPhone.isNotBlank()) {
+                app.repository.getLastThreeMessagesSync(incoming.normalizedPhone).map { it.messageBody }
+            } else {
+                emptyList()
+            }
+            val refinedLocal = app.smartReplyGenerator.refineCategoryRepliesLocally(
+                category = category,
+                incomingBody = incoming?.messageBody.orEmpty(),
+                style = style,
+                recentSentMessages = recent,
+            )
+            uiStateFlow.update { current ->
+                val updated = current.orderedGroups.map { group ->
+                    if (group.category == category) group.copy(replies = refinedLocal) else group
+                }
+                current.copy(
+                    orderedGroups = updated,
+                    selectedCategory = category,
+                    activeRefinement = style,
+                    feedbackBanner = "تم ضبط الصياغة (${style.labelAr})",
+                )
+            }
+            if (incoming != null) {
+                generateAiRepliesForCategory(category, style.aiNote)
+            }
+        }
+    }
+
+    private fun generateAiRepliesForCategory(category: ReplyStyleCategory, optionalNote: String?) {
         val incoming = uiStateFlow.value.incomingMessage ?: return
         val app = applicationContext as LabiqApplication
 
@@ -212,13 +373,16 @@ class FloatingBubbleService : Service() {
                 emptyList()
             }
 
-            when (val result = app.aiEngine.generateContextualReplies(
-                incomingMessage = incoming.messageBody,
-                senderName = incoming.displayName,
-                styleCategory = category,
-                recentSentMessages = recent,
-            )) {
-                is com.example.ai.LabiqAiResult.Success -> {
+            when (
+                val result = app.aiEngine.generateContextualReplies(
+                    incomingMessage = incoming.messageBody,
+                    senderName = incoming.displayName,
+                    styleCategory = category,
+                    recentSentMessages = recent,
+                    optionalNote = optionalNote,
+                )
+            ) {
+                is LabiqAiResult.Success -> {
                     uiStateFlow.update { current ->
                         val updatedGroups = current.orderedGroups.map { group ->
                             if (group.category == category) group.copy(replies = result.replies) else group
@@ -228,12 +392,12 @@ class FloatingBubbleService : Service() {
                             selectedCategory = category,
                             isGeneratingAi = false,
                             feedbackBanner = result.contextSummary.takeIf { it.isNotBlank() }
-                                ?.let { "تم توليد ردود Gemini ($it)" }
-                                ?: "تم توليد ردود سياقية جديدة عبر Gemini",
+                                ?.let { "صياغة ذكية ($it)" }
+                                ?: "تم تجديد الردود بأسلوب بشري طبيعي",
                         )
                     }
                 }
-                is com.example.ai.LabiqAiResult.Error -> {
+                is LabiqAiResult.Error -> {
                     uiStateFlow.update {
                         it.copy(
                             isGeneratingAi = false,
@@ -250,6 +414,17 @@ class FloatingBubbleService : Service() {
 
         serviceScope.launch {
             app.incomingMessageStore.latestMessage.collectLatest { incoming ->
+                if (incoming != null && incoming.id != lastShownIncomingId) {
+                    lastShownIncomingId = incoming.id
+                    // إظهار البالونة مؤقتاً لدائرة واضحة عند وصول رسالة جديدة، ثم تعود للهدوء تلقائياً
+                    if (uiStateFlow.value.mode == BubbleMode.STEALTH_HIDDEN) {
+                        setMode(BubbleMode.COLLAPSED_CIRCLE)
+                    } else {
+                        uiStateFlow.update { it.copy(isGhostTransparent = false) }
+                        scheduleIdleBehavior()
+                    }
+                }
+
                 val contactKey = incoming?.normalizedPhone?.takeIf { it.isNotBlank() } ?: GENERAL_CONTACT_KEY
                 app.repository.observeContactPreference(contactKey).collectLatest { pref ->
                     val recentSent = if (incoming != null && incoming.normalizedPhone.isNotBlank()) {
@@ -272,6 +447,10 @@ class FloatingBubbleService : Service() {
                         fallbackGroups
                     }
 
+                    val detectedWaPackage = incoming?.sourcePackage
+                        ?.takeIf { SupportedChatApps.isWhatsApp(it) }
+                        ?: uiStateFlow.value.targetWhatsAppPackage
+
                     uiStateFlow.update { current ->
                         val activeCat = current.selectedCategory
                             ?.takeIf { cat -> mergedGroups.any { it.category == cat } }
@@ -280,6 +459,7 @@ class FloatingBubbleService : Service() {
                             incomingMessage = incoming,
                             orderedGroups = mergedGroups,
                             selectedCategory = activeCat,
+                            targetWhatsAppPackage = detectedWaPackage,
                             detectedDialect = cachedForCurrent?.detectedDialect
                                 ?: if (incoming == null) null else current.detectedDialect,
                             messageAnalysis = cachedForCurrent?.messageAnalysis?.takeIf { it.isNotBlank() }
@@ -391,12 +571,35 @@ class FloatingBubbleService : Service() {
         }
     }
 
+    private fun setOverlayFocusableForEdit(editing: Boolean) {
+        isInlineEditing = editing
+        val view = overlayView ?: return
+        val params = layoutParams ?: return
+        if (editing) {
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        } else {
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        runCatching { windowManager.updateViewLayout(view, params) }
+    }
+
     private fun setMode(newMode: BubbleMode) {
         val view = overlayView ?: return
         val params = layoutParams ?: return
         val metrics = resources.displayMetrics
 
+        if (newMode != BubbleMode.EXPANDED_BALLOON && isInlineEditing) {
+            setOverlayFocusableForEdit(false)
+        }
+
         when (newMode) {
+            BubbleMode.STEALTH_HIDDEN -> {
+                params.width = 1
+                params.height = 1
+                params.x = 0
+                params.y = 0
+                tripleTapDetector.reset()
+            }
             BubbleMode.COLLAPSED_CIRCLE -> {
                 params.width = WindowManager.LayoutParams.WRAP_CONTENT
                 params.height = WindowManager.LayoutParams.WRAP_CONTENT
@@ -413,12 +616,24 @@ class FloatingBubbleService : Service() {
                 params.width = WindowManager.LayoutParams.WRAP_CONTENT
                 params.height = WindowManager.LayoutParams.WRAP_CONTENT
                 params.x = (metrics.widthPixels / 2 - (170 * metrics.density).toInt()).coerceAtLeast(12)
-                params.y = (metrics.heightPixels * 0.16f).toInt()
+                params.y = (metrics.heightPixels * 0.14f).toInt()
             }
         }
 
-        uiStateFlow.update { it.copy(mode = newMode) }
+        uiStateFlow.update {
+            it.copy(
+                mode = newMode,
+                isGhostTransparent = if (newMode == BubbleMode.EXPANDED_BALLOON) false else it.isGhostTransparent,
+            )
+        }
         runCatching { windowManager.updateViewLayout(view, params) }
+
+        if (newMode == BubbleMode.EXPANDED_BALLOON || newMode == BubbleMode.STEALTH_HIDDEN) {
+            idleVisibilityJob?.cancel()
+        } else {
+            uiStateFlow.update { it.copy(isGhostTransparent = false) }
+            scheduleIdleBehavior()
+        }
     }
 
     private fun handleDragDelta(dx: Float, dy: Float) {
@@ -439,6 +654,10 @@ class FloatingBubbleService : Service() {
             savedCircleY = params.y
         }
 
+        if (uiStateFlow.value.isGhostTransparent) {
+            uiStateFlow.update { it.copy(isGhostTransparent = false) }
+        }
+        scheduleIdleBehavior()
         runCatching { windowManager.updateViewLayout(view, params) }
     }
 
@@ -447,7 +666,6 @@ class FloatingBubbleService : Service() {
         replyText: String,
         tryDirectDispatch: Boolean,
     ) {
-        // 1. نسخ الرد تلقائياً إلى الحافظة
         copyToClipboard(replyText)
 
         val app = applicationContext as LabiqApplication
@@ -455,14 +673,12 @@ class FloatingBubbleService : Service() {
         val contactKey = incoming?.normalizedPhone?.takeIf { it.isNotBlank() } ?: GENERAL_CONTACT_KEY
         val displayName = incoming?.displayName?.takeIf { it.isNotBlank() } ?: "جهات الاتصال العامة"
 
-        // 2. محاولة الإدراج/الإرسال المباشر عبر RemoteInput إن طُلب وتوفر
         val sentDirectly = if (tryDirectDispatch && incoming != null) {
             app.autoReplyEngine.sendViaRemoteInput(incoming, replyText)
         } else {
             false
         }
 
-        // 3. تحديث عدّاد التفضيل لهذا الشخص ليرتفع التصنيف إلى السطور الأولى، وتسجيل الرسالة لتفادي التكرار
         serviceScope.launch {
             if (app.repository.getContactPreference(contactKey) == null) {
                 app.repository.upsertContactPreference(
@@ -520,27 +736,57 @@ class FloatingBubbleService : Service() {
         val digitsOnly = incoming.normalizedPhone.filter { it.isDigit() }
         if (digitsOnly.isEmpty()) return
 
-        val intent = if (incoming.platform == MessagingPlatform.SMS) {
-            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${incoming.normalizedPhone}")).apply {
+        if (incoming.platform == MessagingPlatform.SMS) {
+            val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${incoming.normalizedPhone}")).apply {
                 putExtra("sms_body", replyText)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-        } else {
-            val encodedText = Uri.encode(replyText)
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digitsOnly?text=$encodedText"))
+            runCatching {
+                startActivity(smsIntent)
+                setMode(BubbleMode.COLLAPSED_CIRCLE)
+            }
+            return
         }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching {
-            startActivity(intent)
-            setMode(BubbleMode.COLLAPSED_CIRCLE)
+
+        val encodedText = Uri.encode(replyText)
+        val waUri = Uri.parse("https://wa.me/$digitsOnly?text=$encodedText")
+        val targetPkg = uiStateFlow.value.targetWhatsAppPackage
+
+        val targetedIntent = Intent(Intent.ACTION_VIEW, waUri).apply {
+            setPackage(targetPkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        val launchedTargeted = runCatching {
+            startActivity(targetedIntent)
+            true
+        }.getOrDefault(false)
+
+        if (!launchedTargeted) {
+            val genericIntent = Intent(Intent.ACTION_VIEW, waUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { startActivity(genericIntent) }
+        }
+        setMode(BubbleMode.COLLAPSED_CIRCLE)
     }
 
     private fun buildForegroundNotification(): Notification {
+        val expandIntent = Intent(this, FloatingBubbleService::class.java).apply {
+            action = ACTION_EXPAND
+        }
+        val expandPendingIntent = PendingIntent.getService(
+            this,
+            101,
+            expandIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
         return NotificationCompat.Builder(this, LabiqApplication.CHANNEL_SERVICE_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.foreground_bubble_title))
-            .setContentText(getString(R.string.foreground_bubble_text))
+            .setContentText("اضغط ٣ مرات في أي مكان أو اختر «إظهار البالونة» عند الحاجة")
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(R.mipmap.ic_launcher, "إظهار البالونة", expandPendingIntent)
             .setOngoing(true)
             .build()
     }
@@ -548,11 +794,14 @@ class FloatingBubbleService : Service() {
     companion object {
         private const val NOTIFICATION_ID = 1001
         private const val GENERAL_CONTACT_KEY = "_general_"
+        private const val AUTO_FADE_DELAY_MS = 2_800L
+        private const val AUTO_HIDE_DELAY_MS = 2_600L
 
         const val ACTION_START = "com.example.action.START_BUBBLE"
         const val ACTION_STOP = "com.example.action.STOP_BUBBLE"
         const val ACTION_EXPAND = "com.example.action.EXPAND_BUBBLE"
         const val ACTION_COLLAPSE = "com.example.action.COLLAPSE_BUBBLE"
+        const val ACTION_STEALTH_HIDE = "com.example.action.STEALTH_HIDE_BUBBLE"
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()

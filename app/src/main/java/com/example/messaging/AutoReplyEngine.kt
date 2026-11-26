@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.telephony.SmsManager
+import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput as CompatRemoteInput
 import androidx.core.content.ContextCompat
@@ -30,15 +31,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * محرك الرد الآلي الذكي (SMS وواتساب):
  * - يلتزم بالمفتاح الشامل (Master Switch) ويعمل حصراً على SMS وواتساب.
+ * - يدعم خيار الرد الصوتي بالذكاء الاصطناعي (Text-to-Speech) وتحويل الردود لصوت مسموع.
  * - يطبق فترة تهدئة (Cooldown 5 دقائق) ويدمج الرسائل المتتالية من نفس الشخص.
  * - يدعم درع الطوارئ (Emergency Shield) لإيقاف الرد الآلي عند رصد خطر أو حالة صحية طارئة.
  * - يعرض إشعار معاينة وتنبؤ فورياً مع أزرار تفاعلية حقيقية: [إرسال الآن] - [تعديل] - [إلغاء].
- * - يرسل عبر SmsManager أو RemoteInput مع إشعار تأكيد نهائي.
  */
 class AutoReplyEngine(
     private val context: Context,
@@ -54,6 +56,17 @@ class AutoReplyEngine(
     private val pendingReplies = ConcurrentHashMap<Long, PendingAutoReply>()
     private val lastAutoReplyTimestamps = ConcurrentHashMap<String, Long>()
     private val bufferedMessages = ConcurrentHashMap<String, MutableList<String>>()
+    private var tts: TextToSpeech? = null
+
+    init {
+        runCatching {
+            tts = TextToSpeech(context) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    tts?.language = Locale.forLanguageTag("ar")
+                }
+            }
+        }
+    }
 
     data class PendingAutoReply(
         val jobKey: String,
@@ -64,9 +77,9 @@ class AutoReplyEngine(
     )
 
     fun processIncomingMessage(message: IncomingChatMessage): Boolean {
-        // حصر التشغيل على SMS وواتساب فقط
+        // حصر التشغيل على SMS وواتساب (الرسمي والأعمال) فقط
         if (message.platform != MessagingPlatform.SMS &&
-            message.platform != MessagingPlatform.WHATSAPP &&
+            !message.platform.isWhatsAppFamily &&
             message.platform != MessagingPlatform.BOTH
         ) {
             return false
@@ -247,6 +260,16 @@ class AutoReplyEngine(
         rule: AutoReplyRuleEntity,
         replyText: String,
     ) {
+        if (rule.isAudioReply) {
+            runCatching {
+                tts?.speak(replyText, TextToSpeech.QUEUE_FLUSH, null, "labiq_audio_${System.currentTimeMillis()}")
+            }
+            incomingStore.recordActivity(
+                title = "توليد وبث الرد الصوتي بالذكاء الاصطناعي لـ ${message.displayName}",
+                detail = replyText,
+            )
+        }
+
         val dispatched = dispatchReply(message, rule, replyText)
         if (dispatched) {
             repository.logSentMessage(
@@ -257,13 +280,13 @@ class AutoReplyEngine(
                     platform = message.platform,
                     sourceType = MessageSourceType.AUTO_REPLY,
                     tone = rule.tone,
-                    category = "رد آلي ذكي - ${message.platform.labelAr}",
+                    category = if (rule.isAudioReply) "رد صوتي ذكي (TTS)" else "رد آلي ذكي - ${message.platform.labelAr}",
                 )
             )
-            postConfirmationNotification(context, message.displayName, replyText)
+            postConfirmationNotification(context, message.displayName, if (rule.isAudioReply) "🔊 [رد صوتي] $replyText" else replyText)
             incomingStore.recordActivity(
                 title = "تم إرسال الرد الآلي إلى ${message.displayName}",
-                detail = replyText,
+                detail = if (rule.isAudioReply) "🔊 رد صوتي ذكي: $replyText" else replyText,
             )
         } else {
             incomingStore.recordActivity(
@@ -280,9 +303,18 @@ class AutoReplyEngine(
         return rules.firstOrNull { rule ->
             if (!rule.isEnabled) return@firstOrNull false
             val platformMatches = when (rule.platform) {
-                MessagingPlatform.BOTH -> message.platform == MessagingPlatform.SMS || message.platform == MessagingPlatform.WHATSAPP
-                MessagingPlatform.SMS -> message.platform == MessagingPlatform.SMS
-                MessagingPlatform.WHATSAPP -> message.platform == MessagingPlatform.WHATSAPP
+                MessagingPlatform.BOTH ->
+                    message.platform == MessagingPlatform.SMS || message.platform.isWhatsAppFamily
+                MessagingPlatform.SMS ->
+                    message.platform == MessagingPlatform.SMS
+                MessagingPlatform.WHATSAPP ->
+                    message.platform.isWhatsAppFamily
+                MessagingPlatform.WHATSAPP_OFFICIAL ->
+                    message.platform == MessagingPlatform.WHATSAPP_OFFICIAL ||
+                        message.sourcePackage == SupportedChatApps.PACKAGE_WHATSAPP_OFFICIAL
+                MessagingPlatform.WHATSAPP_BUSINESS ->
+                    message.platform == MessagingPlatform.WHATSAPP_BUSINESS ||
+                        message.sourcePackage == SupportedChatApps.PACKAGE_WHATSAPP_BUSINESS
             }
             if (!platformMatches) return@firstOrNull false
 
@@ -300,7 +332,7 @@ class AutoReplyEngine(
         rule: AutoReplyRuleEntity,
         replyText: String,
     ): Boolean {
-        if (rule.platform == MessagingPlatform.WHATSAPP || message.platform == MessagingPlatform.WHATSAPP) {
+        if (rule.platform.isWhatsAppFamily || message.platform.isWhatsAppFamily) {
             if (sendViaRemoteInput(message, replyText)) return true
         }
 
